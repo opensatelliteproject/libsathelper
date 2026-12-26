@@ -45,7 +45,16 @@ uint8_t DeRandomizer::pn[255] = {
 };
 
 void DeRandomizer::DeRandomize(uint8_t *data, int length) {
-    for (int i=0; i<length; i++) {
-        data[i] ^= pn[i%255];
+    int offset = 0;
+    while (offset < length) {
+        int chunk = length - offset;
+        if (chunk > 255) {
+            chunk = 255;
+        }
+        uint8_t *dst = data + offset;
+        for (int i = 0; i < chunk; i++) {
+            dst[i] ^= pn[i];
+        }
+        offset += chunk;
     }
 }

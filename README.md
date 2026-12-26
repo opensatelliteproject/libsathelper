@@ -9,8 +9,8 @@ Helper library for decoding Satellite Signals.
 Features
 =========
 
-*   Viterbi27 Decode / Encode (wrapper from [libcorrect](https://github.com/quiet/libcorrect))
-*   CCSDS ReedSolomon Decode (wrapper from [libcorrect](https://github.com/quiet/libcorrect))
+*   Viterbi27 Decode / Encode (wrapper from [libcorrect](https://github.com/offlineartisan/libcorrect/tree/reap/opt), pinned to `e1be46a`)
+*   CCSDS ReedSolomon Decode (wrapper from [libcorrect](https://github.com/offlineartisan/libcorrect/tree/reap/opt), pinned to `e1be46a`)
 *   ReedSolomon [De]Interleaver
 *   Correlator for Sync Word
 *   Packet Phase Ambiguity Fixer (For 0, 90, 180, 270 degrees and IQ Inversion)

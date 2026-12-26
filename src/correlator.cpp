@@ -95,210 +95,192 @@ void Correlator::updatePointers() {
     }
 }
 
-#ifndef USE_UNROLLING
-
-void Correlator::correlate(uint8_t *data, uint32_t length) {
-    int wordSize = words[0].size();
-    int numWords = words.size();
-    int maxSearch = length - wordSize;
-    resetCorrelation();
-
-    for (int i = 0; i < maxSearch; i++) {
-        for (int n = 0; n < numWords; n++) {
-            tmpCorrelationPtr[n] = 0;
-        }
-
-        for (int k = 0; k < wordSize; k++) {
-            for (int n = 0; n < numWords; n++) {
-                tmpCorrelationPtr[n] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[n][k]);
-            }
-        }
-
-        for (int n = 0; n < numWords; n++) {
-            if (tmpCorrelationPtr[n] > correlationPtr[n]) {
-                correlationPtr[n] = tmpCorrelationPtr[n];
-                positionPtr[n] = i;
-                tmpCorrelationPtr[n] = 0;
-            }
-        }
-    }
-
-    uint32_t corr = 0;
-    for (int n = 0; n < numWords; n++) {
-        if (correlationPtr[n] > corr) {
-            wordNumber = n;
-            corr = correlationPtr[n];
-        }
-    }
-}
+static inline uint32_t popcount32(uint32_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+    return (uint32_t)__builtin_popcount(x);
 #else
+    x = x - ((x >> 1) & 0x55555555u);
+    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+    return (((x + (x >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24;
+#endif
+}
+
+static inline uint32_t popcount64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+    return (uint32_t)__builtin_popcountll(x);
+#else
+    return popcount32((uint32_t)x) + popcount32((uint32_t)(x >> 32));
+#endif
+}
 
 void Correlator::correlate(uint8_t *data, uint32_t length) {
+    if (words.empty()) {
+        return;
+    }
+
     int wordSize = words[0].size();
     int numWords = words.size();
-    int maxSearch = length - wordSize;
+    int maxSearch = (int)length - wordSize;
     resetCorrelation();
 
-    if (numWords == 2) { // Optimization for BPSK Phase
-        for (int i = 0; i < maxSearch; i++) {
-            tmpCorrelationPtr[0] = 0;
-            tmpCorrelationPtr[1] = 0;
-
+    if (maxSearch > 0 && (wordSize == 32 || wordSize == 64)) {
+        // Pack each 0x00/0xFF sync word into a bitmask so each position is
+        // evaluated with a sliding shift register + XOR + popcount.
+        // hardCorrelate(d, 0x00) == (d >= 127) and hardCorrelate(d, 0xFF) == (d < 127),
+        // so representing d as bit (d < 127) matches word bit (w == 0xFF).
+        std::vector<uint64_t> packed(numWords, 0);
+        for (int n = 0; n < numWords; n++) {
+            uint64_t w = 0;
             for (int k = 0; k < wordSize; k++) {
-                tmpCorrelationPtr[0] += softCorrelate(data[i + k], wordsPtr[0][k]); //(uint32_t) Correlator::hardCorrelate(data[i + k], words[0][k]);
-                tmpCorrelationPtr[1] += softCorrelate(data[i + k], wordsPtr[1][k]); //(uint32_t) Correlator::hardCorrelate(data[i + k], words[1][k]);
+                w = (w << 1) | (uint64_t)(wordsPtr[n][k] == 0xFF);
             }
-
-            if (tmpCorrelationPtr[0] > correlationPtr[0]) {
-                correlationPtr[0] = tmpCorrelationPtr[0];
-                positionPtr[0] = i;
-                tmpCorrelationPtr[0] = 0;
-            }
-
-            if (tmpCorrelationPtr[1] > correlationPtr[1]) {
-                correlationPtr[1] = tmpCorrelationPtr[1];
-                positionPtr[1] = i;
-                tmpCorrelationPtr[1] = 0;
-            }
+            packed[n] = w;
         }
-    } else if (numWords == 4) { // Optimization for QPSK Phase
-        for (int i = 0; i < maxSearch; i++) {
-            tmpCorrelationPtr[0] = 0;
-            tmpCorrelationPtr[1] = 0;
-            tmpCorrelationPtr[2] = 0;
-            tmpCorrelationPtr[3] = 0;
 
-            for (int k = 0; k < wordSize; k++) {
-                tmpCorrelationPtr[0] += softCorrelate(data[i + k], wordsPtr[0][k]); //(uint32_t) Correlator::hardCorrelate(data[i + k], words[0][k]);
-                tmpCorrelationPtr[1] += softCorrelate(data[i + k], wordsPtr[1][k]); //(uint32_t) Correlator::hardCorrelate(data[i + k], words[1][k]);
-                tmpCorrelationPtr[2] += softCorrelate(data[i + k], wordsPtr[2][k]); //(uint32_t) Correlator::hardCorrelate(data[i + k], words[2][k]);
-                tmpCorrelationPtr[3] += softCorrelate(data[i + k], wordsPtr[3][k]); //(uint32_t) Correlator::hardCorrelate(data[i + k], words[3][k]);
+        if (wordSize == 32) {
+            uint32_t window = 0;
+            for (int k = 0; k < 31; k++) {
+                window = (window << 1) | (uint32_t)(data[k] < 127);
             }
 
-            if (tmpCorrelationPtr[0] > correlationPtr[0]) {
-                correlationPtr[0] = tmpCorrelationPtr[0];
-                positionPtr[0] = i;
-                tmpCorrelationPtr[0] = 0;
-            }
-
-            if (tmpCorrelationPtr[1] > correlationPtr[1]) {
-                correlationPtr[1] = tmpCorrelationPtr[1];
-                positionPtr[1] = i;
-                tmpCorrelationPtr[1] = 0;
-            }
-
-            if (tmpCorrelationPtr[2] > correlationPtr[2]) {
-                correlationPtr[2] = tmpCorrelationPtr[2];
-                positionPtr[2] = i;
-                tmpCorrelationPtr[2] = 0;
-            }
-
-            if (tmpCorrelationPtr[3] > correlationPtr[3]) {
-                correlationPtr[3] = tmpCorrelationPtr[3];
-                positionPtr[3] = i;
-                tmpCorrelationPtr[3] = 0;
-            }
-        }
-    } else { // Other use cases
-        // Duff's Device Loop Unfolding
-        int c;
-        int n;
-        for (int i = 0; i < maxSearch; i++) {
-            memset(tmpCorrelationPtr, 0x00, numWords * sizeof(uint32_t));
-            for (int k = 0; k < wordSize; k++) {
-                c = 0;
-                n = (numWords + 7) / 8;
-                switch (numWords % 8) {
-                    case 0:
-                        do {
-                            tmpCorrelationPtr[c] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[c][k]);
-                            c++;
-                            case 7:
-                            tmpCorrelationPtr[c] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[c][k]);
-                            c++;
-                            case 6:
-                            tmpCorrelationPtr[c] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[c][k]);
-                            c++;
-                            case 5:
-                            tmpCorrelationPtr[c] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[c][k]);
-                            c++;
-                            case 4:
-                            tmpCorrelationPtr[c] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[c][k]);
-                            c++;
-                            case 3:
-                            tmpCorrelationPtr[c] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[c][k]);
-                            c++;
-                            case 2:
-                            tmpCorrelationPtr[c] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[c][k]);
-                            c++;
-                            case 1:
-                            tmpCorrelationPtr[c] += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[c][k]);
-                            c++;
-                        } while (--n > 0);
+            if (numWords == 1) {
+                uint32_t w0 = (uint32_t)packed[0];
+                uint32_t best0 = 0, pos0 = 0;
+                for (int i = 0; i < maxSearch; i++) {
+                    window = (window << 1) | (uint32_t)(data[i + 31] < 127);
+                    uint32_t c0 = 32u - popcount32(window ^ w0);
+                    if (c0 > best0) { best0 = c0; pos0 = (uint32_t)i; }
+                }
+                correlationPtr[0] = best0;
+                positionPtr[0] = pos0;
+            } else if (numWords == 2) {
+                uint32_t w0 = (uint32_t)packed[0];
+                uint32_t w1 = (uint32_t)packed[1];
+                uint32_t best0 = 0, pos0 = 0;
+                uint32_t best1 = 0, pos1 = 0;
+                for (int i = 0; i < maxSearch; i++) {
+                    window = (window << 1) | (uint32_t)(data[i + 31] < 127);
+                    uint32_t c0 = 32u - popcount32(window ^ w0);
+                    uint32_t c1 = 32u - popcount32(window ^ w1);
+                    if (c0 > best0) { best0 = c0; pos0 = (uint32_t)i; }
+                    if (c1 > best1) { best1 = c1; pos1 = (uint32_t)i; }
+                }
+                correlationPtr[0] = best0; positionPtr[0] = pos0;
+                correlationPtr[1] = best1; positionPtr[1] = pos1;
+            } else if (numWords == 4) {
+                uint32_t w0 = (uint32_t)packed[0];
+                uint32_t w1 = (uint32_t)packed[1];
+                uint32_t w2 = (uint32_t)packed[2];
+                uint32_t w3 = (uint32_t)packed[3];
+                uint32_t best0 = 0, pos0 = 0;
+                uint32_t best1 = 0, pos1 = 0;
+                uint32_t best2 = 0, pos2 = 0;
+                uint32_t best3 = 0, pos3 = 0;
+                for (int i = 0; i < maxSearch; i++) {
+                    window = (window << 1) | (uint32_t)(data[i + 31] < 127);
+                    uint32_t c0 = 32u - popcount32(window ^ w0);
+                    uint32_t c1 = 32u - popcount32(window ^ w1);
+                    uint32_t c2 = 32u - popcount32(window ^ w2);
+                    uint32_t c3 = 32u - popcount32(window ^ w3);
+                    if (c0 > best0) { best0 = c0; pos0 = (uint32_t)i; }
+                    if (c1 > best1) { best1 = c1; pos1 = (uint32_t)i; }
+                    if (c2 > best2) { best2 = c2; pos2 = (uint32_t)i; }
+                    if (c3 > best3) { best3 = c3; pos3 = (uint32_t)i; }
+                }
+                correlationPtr[0] = best0; positionPtr[0] = pos0;
+                correlationPtr[1] = best1; positionPtr[1] = pos1;
+                correlationPtr[2] = best2; positionPtr[2] = pos2;
+                correlationPtr[3] = best3; positionPtr[3] = pos3;
+            } else {
+                for (int i = 0; i < maxSearch; i++) {
+                    window = (window << 1) | (uint32_t)(data[i + 31] < 127);
+                    for (int n = 0; n < numWords; n++) {
+                        uint32_t c = 32u - popcount32(window ^ (uint32_t)packed[n]);
+                        if (c > correlationPtr[n]) {
+                            correlationPtr[n] = c;
+                            positionPtr[n] = (uint32_t)i;
+                        }
+                    }
                 }
             }
+        } else {
+            uint64_t window = 0;
+            for (int k = 0; k < 63; k++) {
+                window = (window << 1) | (uint64_t)(data[k] < 127);
+            }
 
-            c = 0;
-            n = (numWords + 7) / 8;
-            switch (numWords % 8) {
-                case 0:
-                    do {
-                        if (tmpCorrelationPtr[c] > correlationPtr[c]) {
-                            correlationPtr[c] = tmpCorrelationPtr[c];
-                            positionPtr[c] = i;
-                            tmpCorrelationPtr[c] = 0;
+            if (numWords == 1) {
+                uint64_t w0 = packed[0];
+                uint32_t best0 = 0, pos0 = 0;
+                for (int i = 0; i < maxSearch; i++) {
+                    window = (window << 1) | (uint64_t)(data[i + 63] < 127);
+                    uint32_t c0 = 64u - popcount64(window ^ w0);
+                    if (c0 > best0) { best0 = c0; pos0 = (uint32_t)i; }
+                }
+                correlationPtr[0] = best0;
+                positionPtr[0] = pos0;
+            } else if (numWords == 2) {
+                uint64_t w0 = packed[0];
+                uint64_t w1 = packed[1];
+                uint32_t best0 = 0, pos0 = 0;
+                uint32_t best1 = 0, pos1 = 0;
+                for (int i = 0; i < maxSearch; i++) {
+                    window = (window << 1) | (uint64_t)(data[i + 63] < 127);
+                    uint32_t c0 = 64u - popcount64(window ^ w0);
+                    uint32_t c1 = 64u - popcount64(window ^ w1);
+                    if (c0 > best0) { best0 = c0; pos0 = (uint32_t)i; }
+                    if (c1 > best1) { best1 = c1; pos1 = (uint32_t)i; }
+                }
+                correlationPtr[0] = best0; positionPtr[0] = pos0;
+                correlationPtr[1] = best1; positionPtr[1] = pos1;
+            } else if (numWords == 4) {
+                uint64_t w0 = packed[0];
+                uint64_t w1 = packed[1];
+                uint64_t w2 = packed[2];
+                uint64_t w3 = packed[3];
+                uint32_t best0 = 0, pos0 = 0;
+                uint32_t best1 = 0, pos1 = 0;
+                uint32_t best2 = 0, pos2 = 0;
+                uint32_t best3 = 0, pos3 = 0;
+                for (int i = 0; i < maxSearch; i++) {
+                    window = (window << 1) | (uint64_t)(data[i + 63] < 127);
+                    uint32_t c0 = 64u - popcount64(window ^ w0);
+                    uint32_t c1 = 64u - popcount64(window ^ w1);
+                    uint32_t c2 = 64u - popcount64(window ^ w2);
+                    uint32_t c3 = 64u - popcount64(window ^ w3);
+                    if (c0 > best0) { best0 = c0; pos0 = (uint32_t)i; }
+                    if (c1 > best1) { best1 = c1; pos1 = (uint32_t)i; }
+                    if (c2 > best2) { best2 = c2; pos2 = (uint32_t)i; }
+                    if (c3 > best3) { best3 = c3; pos3 = (uint32_t)i; }
+                }
+                correlationPtr[0] = best0; positionPtr[0] = pos0;
+                correlationPtr[1] = best1; positionPtr[1] = pos1;
+                correlationPtr[2] = best2; positionPtr[2] = pos2;
+                correlationPtr[3] = best3; positionPtr[3] = pos3;
+            } else {
+                for (int i = 0; i < maxSearch; i++) {
+                    window = (window << 1) | (uint64_t)(data[i + 63] < 127);
+                    for (int n = 0; n < numWords; n++) {
+                        uint32_t c = 64u - popcount64(window ^ packed[n]);
+                        if (c > correlationPtr[n]) {
+                            correlationPtr[n] = c;
+                            positionPtr[n] = (uint32_t)i;
                         }
-                        c++;
-                        case 7:
-                        if (tmpCorrelationPtr[c] > correlationPtr[c]) {
-                            correlationPtr[c] = tmpCorrelationPtr[c];
-                            positionPtr[c] = i;
-                            tmpCorrelationPtr[c] = 0;
-                        }
-                        c++;
-                        case 6:
-                        if (tmpCorrelationPtr[c] > correlationPtr[c]) {
-                            correlationPtr[c] = tmpCorrelationPtr[c];
-                            positionPtr[c] = i;
-                            tmpCorrelationPtr[c] = 0;
-                        }
-                        c++;
-                        case 5:
-                        if (tmpCorrelationPtr[c] > correlationPtr[c]) {
-                            correlationPtr[c] = tmpCorrelationPtr[c];
-                            positionPtr[c] = i;
-                            tmpCorrelationPtr[c] = 0;
-                        }
-                        c++;
-                        case 4:
-                        if (tmpCorrelationPtr[c] > correlationPtr[c]) {
-                            correlationPtr[c] = tmpCorrelationPtr[c];
-                            positionPtr[c] = i;
-                            tmpCorrelationPtr[c] = 0;
-                        }
-                        c++;
-                        case 3:
-                        if (tmpCorrelationPtr[c] > correlationPtr[c]) {
-                            correlationPtr[c] = tmpCorrelationPtr[c];
-                            positionPtr[c] = i;
-                            tmpCorrelationPtr[c] = 0;
-                        }
-                        c++;
-                        case 2:
-                        if (tmpCorrelationPtr[c] > correlationPtr[c]) {
-                            correlationPtr[c] = tmpCorrelationPtr[c];
-                            positionPtr[c] = i;
-                            tmpCorrelationPtr[c] = 0;
-                        }
-                        c++;
-                        case 1:
-                        if (tmpCorrelationPtr[c] > correlationPtr[c]) {
-                            correlationPtr[c] = tmpCorrelationPtr[c];
-                            positionPtr[c] = i;
-                            tmpCorrelationPtr[c] = 0;
-                        }
-                        c++;
-                    } while (--n > 0);
+                    }
+                }
+            }
+        }
+    } else if (maxSearch > 0) {
+        for (int i = 0; i < maxSearch; i++) {
+            for (int n = 0; n < numWords; n++) {
+                uint32_t tmp = 0;
+                for (int k = 0; k < wordSize; k++) {
+                    tmp += (uint32_t) Correlator::hardCorrelate(data[i + k], wordsPtr[n][k]);
+                }
+                if (tmp > correlationPtr[n]) {
+                    correlationPtr[n] = tmp;
+                    positionPtr[n] = (uint32_t)i;
+                }
             }
         }
     }
@@ -311,4 +293,3 @@ void Correlator::correlate(uint8_t *data, uint32_t length) {
         }
     }
 }
-#endif

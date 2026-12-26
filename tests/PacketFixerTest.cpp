@@ -319,9 +319,43 @@ namespace SatHelper {
         result &= std::memcmp(data, baseData, TEST_SIZE) == 0;
         if (!result) {
             std::cerr << "    - IQ Inversion packet fixer failed." << std::endl;
+            delete[] data;
             return result;
         } else {
             std::cout << "    + IQ Inversion packet fixer OK." << std::endl;
+        }
+
+        // Verify all 8 (PhaseShift, iqInversion) combinations against the direct reference
+        const PhaseShift shifts[4] = { PhaseShift::DEG_0, PhaseShift::DEG_90, PhaseShift::DEG_180, PhaseShift::DEG_270 };
+        for (int si = 0; si < 4; si++) {
+            for (int iq = 0; iq < 2; iq++) {
+                uint8_t ref[TEST_SIZE];
+                std::memcpy(data, baseData, TEST_SIZE);
+                std::memcpy(ref, baseData, TEST_SIZE);
+                packetFixer.fixPacket(data, TEST_SIZE, shifts[si], iq != 0);
+                for (uint32_t i = 0; i < TEST_SIZE; i += 2) {
+                    if (iq) {
+                        uint8_t x = ref[i + 1];
+                        ref[i + 1] = ref[i];
+                        ref[i] = x;
+                    }
+                    if (shifts[si] == PhaseShift::DEG_90 || shifts[si] == PhaseShift::DEG_270) {
+                        int8_t a = ref[i];
+                        int8_t b = ref[i + 1];
+                        ref[i] = (uint8_t)(128 - b);
+                        ref[i + 1] = (uint8_t)(a + 128);
+                    }
+                    if (shifts[si] == PhaseShift::DEG_180 || shifts[si] == PhaseShift::DEG_270) {
+                        ref[i] ^= 0xFF;
+                        ref[i + 1] ^= 0xFF;
+                    }
+                }
+                if (std::memcmp(data, ref, TEST_SIZE) != 0) {
+                    std::cerr << "    - Reference mismatch for shift=" << si << " iq=" << iq << std::endl;
+                    delete[] data;
+                    return false;
+                }
+            }
         }
 
         delete[] data;
