@@ -54,10 +54,15 @@ testGo: libSatHelperGo
 	@echo -e '\033[0;32mFinished building target: $@\033[0m'
 	@echo ' '
 
+LIBCORRECT_REPO ?= https://github.com/offlineartisan/libcorrect.git
+LIBCORRECT_BRANCH ?= reap/opt
+LIBCORRECT_REV ?= e1be46a64346e4ec0c71f0a7984cb081348fd7f7
+
 libcorrect: FORCE
 	@echo -e '\033[0;32mBuilding target: $@\033[0m'
 	@echo -e '\033[0;34m'
-	@git clone https://github.com/quiet/libcorrect/
+	@if [ ! -d libcorrect ]; then git clone --branch $(LIBCORRECT_BRANCH) $(LIBCORRECT_REPO) libcorrect; fi
+	@git -C libcorrect checkout $(LIBCORRECT_REV)
 	@mkdir libcorrect/build -p
 	@cd libcorrect/build && cmake ..
 	$(MAKE) -C libcorrect/build

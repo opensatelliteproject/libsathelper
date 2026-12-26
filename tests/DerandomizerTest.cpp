@@ -142,6 +142,23 @@ namespace SatHelper {
         DeRandomizer::DeRandomize(data, TEST_SIZE);
         result = std::memcmp(data, testString, TEST_SIZE) == 0;
         delete[] data;
+
+        // Check boundary lengths around 255-byte PN period (involution: applying twice restores input)
+        const int lengths[] = { 0, 1, 254, 255, 256, 510, 511, 1024 };
+        for (size_t li = 0; li < sizeof(lengths) / sizeof(lengths[0]); li++) {
+            int len = lengths[li];
+            uint8_t orig[1024];
+            uint8_t buf[1024];
+            for (int i = 0; i < len; i++) {
+                orig[i] = (uint8_t)((i * 73 + 11) & 0xFF);
+            }
+            std::memcpy(buf, orig, len);
+            DeRandomizer::DeRandomize(buf, len);
+            DeRandomizer::DeRandomize(buf, len);
+            if (len > 0 && std::memcmp(buf, orig, len) != 0) {
+                return false;
+            }
+        }
         return result;
     }
 
